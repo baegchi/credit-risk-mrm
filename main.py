@@ -31,7 +31,9 @@ def write_model_card(reports_dir: Path = Path("reports")) -> None:
     def _rd(path: Path) -> pd.DataFrame | None:
         return pd.read_parquet(path) if path.exists() else None
 
-    loan = _rd(ROOT / "data" / "loan_data.parquet") or _rd(Path("data") / "loan_data.parquet")
+    loan = _rd(ROOT / "data" / "loan_data.parquet")
+    if loan is None:
+        loan = _rd(Path("data") / "loan_data.parquet")
 
     lines = ["# MODEL CARD — Credit Risk PD Modeling & Validation Suite", ""]
     lines += ["## 1. Model details",
