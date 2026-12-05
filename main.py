@@ -46,18 +46,10 @@ def write_model_card(reports_dir: Path = Path("reports")) -> None:
               "- Missingness injected (income 5%, emp_length 4%, revolving_util 3%, score 1%) + missingness indicators.",
               "- Drift by design in 2025-2026: lower income/scores, higher utilization/unemployment/rates.",
               "- Leakage controls: medians/encoders fit on train only; OOT year guard asserted; no target-derived features.", ""]
-    if metrics is not None:
-        lines += ["## 3. OOT performance", metrics.round(4).to_markdown(index=False), ""]
-    if csi is not None:
-        red = csi[csi["status"] == "red"]
-        lines += ["## 4. Drift: portfolio PSI + CSI (train vs OOT)"]
-        if psi_port is not None:
-            lines += [psi_port.round(4).to_markdown(index=False)]
-        lines += [csi.round(4).to_markdown(index=False),
-                  f"Red flags: {', '.join(red['feature']) if len(red) else 'none'}.", ""]
     if loan is not None:
         miss = loan[["annual_income", "employment_length", "revolving_util", "credit_score"]] \
-            .isna().mean().mul(100).round(2).rename("missing_pct").reset_index(names="column")
+            .isna().mean().mul(100).round(2).reset_index()
+        miss.columns = ["column", "missing_pct"]
         by_period = loan.assign(
             period=pd.cut(loan["year"], [-1, 2024, 2025, 9999],
                           labels=["train_2022_2024", "valid_2025", "oot_2026"])) \
@@ -67,6 +59,15 @@ def write_model_card(reports_dir: Path = Path("reports")) -> None:
                   by_period.to_markdown(index=False),
                   "Missingness is structural-per-column and stable across periods; "
                   "missingness-indicator features preserve the signal.", ""]
+    if metrics is not None:
+        lines += ["## 3. OOT performance", metrics.round(4).to_markdown(index=False), ""]
+    if csi is not None:
+        red = csi[csi["status"] == "red"]
+        lines += ["## 4. Drift: portfolio PSI + CSI (train vs OOT)"]
+        if psi_port is not None:
+            lines += [psi_port.round(4).to_markdown(index=False)]
+        lines += [csi.round(4).to_markdown(index=False),
+                  f"Red flags: {', '.join(red['feature']) if len(red) else 'none'}.", ""]
     if stress is not None:
         lines += ["## 5. Stress sensitivity", stress.round(4).to_markdown(index=False), ""]
     lines += ["## 6. Explainability",

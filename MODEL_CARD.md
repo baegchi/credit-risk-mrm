@@ -12,6 +12,20 @@
 - Drift by design in 2025-2026: lower income/scores, higher utilization/unemployment/rates.
 - Leakage controls: medians/encoders fit on train only; OOT year guard asserted; no target-derived features.
 
+## 2b. Data quality (observed)
+| column            |   missing_pct |
+|:------------------|--------------:|
+| annual_income     |          5.09 |
+| employment_length |          4.03 |
+| revolving_util    |          3.07 |
+| credit_score      |          1.07 |
+| period          |   mean |   size |
+|:----------------|-------:|-------:|
+| train_2022_2024 | 0.0495 |  66660 |
+| valid_2025      | 0.1105 |  22220 |
+| oot_2026        | 0.1421 |  11120 |
+Missingness is structural-per-column and stable across periods; missingness-indicator features preserve the signal.
+
 ## 3. OOT performance
 | model               | split      |   roc_auc |   gini |   pr_auc |     ks |   default_rate |     n |   brier_raw |   brier_calibrated |   mean_pd_raw |   mean_pd |
 |:--------------------|:-----------|----------:|-------:|---------:|-------:|---------------:|------:|------------:|-------------------:|--------------:|----------:|
@@ -25,8 +39,11 @@
 | xgboost             | validation |    0.7001 | 0.4001 |   0.2316 | 0.3004 |         0.1105 | 22220 |      0.3146 |             0.0924 |        0.5725 |    0.1105 |
 | xgboost             | oot_test   |    0.6887 | 0.3775 |   0.2729 | 0.2855 |         0.1421 | 11120 |      0.3076 |             0.1157 |        0.5741 |    0.1109 |
 
-## 4. Drift (PSI train vs OOT)
-| feature            |     psi | status   | comparison   |
+## 4. Drift: portfolio PSI + CSI (train vs OOT)
+| scope                                   |    psi | status   |
+|:----------------------------------------|-------:|:---------|
+| champion_calibrated_scores_train_vs_oot | 0.8655 | red      |
+| feature            |     csi | status   | comparison   |
 |:-------------------|--------:|:---------|:-------------|
 | unemployment_rate  | 12.4232 | red      | train_vs_oot |
 | interest_rate      | 12.3887 | red      | train_vs_oot |
