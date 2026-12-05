@@ -1,16 +1,21 @@
-"""Leakage-safe data pipeline: SQL load -> OOT split -> fit-on-train features.
+"""Leakage-safe data pipeline: SQL load -> OOT split -> rolling windows -> fit-on-train features.
 
 OOT policy (strict, no shuffling across time):
-    train      : year <= 2024
-    validation : year == 2025
-    test (OOT) : year >= 2026
+    train      : observation year <= 2024
+    validation : observation year == 2025
+    test (OOT) : observation year >= 2026
 
-All imputation statistics / encoders are fit on TRAIN ONLY and applied to
-validation and OOT. Feature engineering uses SQL + pandas:
-  - debt_to_income   = loan_amount / annual_income
-  - utilization_clipped (0..1), utilization_high flag
-  - rolling delinquency flags: has_delinq, severe_delinq (>=2)
-  - missingness indicators: *_was_missing
+Two leakage controls:
+  1. All imputation statistics / encoders are fit on TRAIN ONLY.
+  2. Rolling delinquency features are computed with CAUSAL SQL window frames
+     (PARTITION BY loan_id ORDER BY quarter_seq ROWS BETWEEN n PRECEDING AND
+     CURRENT ROW) — each observation sees only its own loan's past, never the
+     future. Computing them on the full panel before splitting is therefore
+     safe (no cross-row and no cross-time leakage).
+
+Note on labels: `default` = charge-off within the next 4 quarters, so train
+labels mature into 2025. That is standard OOT practice (labels are known by
+training time; no validation-period *features* are used) — not leakage.
 """
 from __future__ import annotations
 
@@ -31,19 +36,39 @@ TRAIN_MAX_YEAR = 2024
 VALID_YEARS = (2025,)
 TEST_MIN_YEAR = 2026
 
+# Known at observation time (no future info). quarter_seq/year/loan_id excluded
+# from features (time index / split key / identifier).
 NUMERIC_RAW = [
     "age", "annual_income", "employment_length", "credit_score",
     "loan_amount", "loan_term", "loan_interest_rate", "revolving_util",
-    "num_delinq_2yrs", "num_open_accounts",
+    "dpd", "num_open_accounts", "months_on_book",
     "unemployment_rate", "interest_rate",
 ]
 CATEGORICAL = ["home_ownership", "purpose"]
 ENGINEERED_NUMERIC = [
     "debt_to_income", "utilization_clipped", "utilization_high",
+    "dpd30_count_4q", "dpd_max_4q", "num_delinq_2yrs", "ever_60_12m",
     "has_delinq", "severe_delinq",
     "annual_income_was_missing", "employment_length_was_missing",
     "revolving_util_was_missing", "credit_score_was_missing",
 ]
+
+ROLLING_SQL = """
+SELECT *,
+    SUM(CASE WHEN dpd >= 1 THEN 1 ELSE 0 END)
+        OVER w4 AS dpd30_count_4q,
+    MAX(dpd) OVER w4 AS dpd_max_4q,
+    SUM(CASE WHEN dpd >= 1 THEN 1 ELSE 0 END)
+        OVER w8 AS num_delinq_2yrs,
+    MAX(CASE WHEN dpd >= 2 THEN 1 ELSE 0 END)
+        OVER w4 AS ever_60_12m
+FROM df
+WINDOW
+    w4 AS (PARTITION BY loan_id ORDER BY quarter_seq
+           ROWS BETWEEN 3 PRECEDING AND CURRENT ROW),
+    w8 AS (PARTITION BY loan_id ORDER BY quarter_seq
+           ROWS BETWEEN 7 PRECEDING AND CURRENT ROW)
+"""
 
 
 @dataclass
@@ -85,9 +110,35 @@ def _add_missing_indicators(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def apply_rolling_windows(df: pd.DataFrame) -> pd.DataFrame:
+    """Causal trailing delinquency features via SQL window functions.
+
+    Falls back to the legacy static-count path when panel columns are absent
+    (unit-test toy frames).
+    """
+    if not {"loan_id", "quarter_seq", "dpd"} <= set(df.columns):
+        out = df.copy()
+        if "num_delinq_2yrs" in out.columns:
+            out["dpd30_count_4q"] = out["num_delinq_2yrs"].clip(upper=4)
+            out["dpd_max_4q"] = (out["num_delinq_2yrs"] > 0).astype(int) * 2
+            out["ever_60_12m"] = (out["num_delinq_2yrs"] >= 2).astype(int)
+        else:
+            out["dpd30_count_4q"] = 0
+            out["dpd_max_4q"] = 0
+            out["num_delinq_2yrs"] = 0
+            out["ever_60_12m"] = 0
+        return out
+    con = duckdb.connect()
+    con.register("df", df)
+    out = con.execute(ROLLING_SQL).df()
+    con.close()
+    return out
+
+
 def engineer(df: pd.DataFrame, medians: dict | None = None, fit: bool = False) -> tuple[pd.DataFrame, dict]:
     """Engineer features. When fit=True, compute train medians; else apply given medians."""
     df = _add_missing_indicators(df)
+    df = apply_rolling_windows(df)
     if fit:
         medians = {c: float(df[c].median()) for c in
                    ["annual_income", "employment_length", "revolving_util", "credit_score"]}
@@ -99,8 +150,8 @@ def engineer(df: pd.DataFrame, medians: dict | None = None, fit: bool = False) -
     df["debt_to_income"] = df["loan_amount"] / income
     df["utilization_clipped"] = df["revolving_util"].clip(0.0, 1.0)
     df["utilization_high"] = (df["revolving_util"] > 0.8).astype(int)
-    df["has_delinq"] = (df["num_delinq_2yrs"] > 0).astype(int)
-    df["severe_delinq"] = (df["num_delinq_2yrs"] >= 2).astype(int)
+    df["has_delinq"] = (df["dpd30_count_4q"] > 0).astype(int)
+    df["severe_delinq"] = (df["dpd_max_4q"] >= 2).astype(int)
     return df, medians
 
 

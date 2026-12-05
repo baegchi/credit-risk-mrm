@@ -8,7 +8,12 @@ from src.data_pipeline import engineer, oot_split
 def _toy(n=300, seed=0):
     rng = np.random.default_rng(seed)
     years = rng.choice([2022, 2023, 2024, 2025, 2026], size=n)
+    idx = np.arange(n)
     df = pd.DataFrame({
+        "loan_id": idx // 3,
+        "quarter_seq": idx % 8,
+        "dpd": rng.integers(0, 3, size=n),
+        "months_on_book": (idx % 8) * 3,
         "year": years,
         "quarter": "2024Q1",
         "annual_income": rng.normal(70000, 10000, n),

@@ -126,7 +126,10 @@ def run_validation(models_dir: str = "models", data_dir: str = "data",
 
     # 2) Drift: portfolio-level PSI on the champion's calibrated score distribution
     #    (train vs OOT) + per-characteristic CSI on the raw frame (train vs OOT).
-    drift_features = NUMERIC_RAW + CATEGORICAL + ["debt_to_income", "has_delinq"]
+    drift_features = NUMERIC_RAW + CATEGORICAL + [
+        "debt_to_income", "has_delinq", "severe_delinq",
+        "dpd30_count_4q", "dpd_max_4q", "num_delinq_2yrs", "ever_60_12m",
+    ]
     csi_rows = []
     for col in drift_features:
         if col not in raw["train"].columns or col not in raw["test"].columns:
